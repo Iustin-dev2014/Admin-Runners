@@ -55,7 +55,10 @@ jobs:
           if address.version != 4 or address not in ipaddress.ip_network("100.64.0.0/10"):
               raise SystemExit("Admin address must be a Tailscale CGNAT IPv4 address in 100.64.0.0/10.")
           PY
-          [[ "$RUN_MINUTES" =~ ^[0-9]+$ ]] && (( RUN_MINUTES >= 5 && RUN_MINUTES <= 340 )) || { echo "::error::run_minutes must be between 5 and 340."; exit 1; }
+          if ! [[ "$RUN_MINUTES" =~ ^[0-9]+$ ]] || (( RUN_MINUTES < 5 || RUN_MINUTES > 340 )); then
+            echo "::error::run_minutes must be between 5 and 340."
+            exit 1
+          fi
           echo "[UMN Personal Runner] Dispatch parameters validated; no repository secrets or variables are required."
 
       - name: Connect ephemeral runner to UMN Tailnet using GitHub OIDC
@@ -83,17 +86,19 @@ jobs:
           RAM_MIB="$(awk '/MemTotal:/ {print int($2/1024)}' /proc/meminfo)"
           CORES="$(nproc)"
           printf 'runner_ip=%s\n' "$RUNNER_IP" >> "$GITHUB_OUTPUT"
+          if grep -qw avx512f <<< "$FLAGS"; then AVX512_STATUS=yes; else AVX512_STATUS=no; fi
+          if grep -qw amx_tile <<< "$FLAGS" && grep -qw amx_int8 <<< "$FLAGS" && grep -qw amx_bf16 <<< "$FLAGS"; then AMX_STATUS=yes; else AMX_STATUS=no; fi
           {
             echo "## UMN Personal Runner online"
             echo
-            echo "- Tailscale IPv4: `$RUNNER_IP`"
-            echo "- CPU: `$MODEL`"
-            echo "- vCPU: `$CORES`"
-            echo "- RAM: `$RAM_MIB MiB`"
-            echo "- AVX-512F: `$(grep -qw avx512f <<< "$FLAGS" && echo yes || echo no)`"
-            echo "- AMX: `$(grep -qw amx_tile <<< "$FLAGS" && grep -qw amx_int8 <<< "$FLAGS" && grep -qw amx_bf16 <<< "$FLAGS" && echo yes || echo no)`"
+            echo "- Tailscale IPv4: $RUNNER_IP"
+            echo "- CPU: $MODEL"
+            echo "- vCPU: $CORES"
+            echo "- RAM: $RAM_MIB MiB"
+            echo "- AVX-512F: $AVX512_STATUS"
+            echo "- AMX: $AMX_STATUS"
             echo
-            echo "Admin Node can connect with Tailscale SSH when its tailnet SSH policy permits: `tailscale ssh root@$RUNNER_IP`."
+            echo "Admin Node can connect with Tailscale SSH when its tailnet SSH policy permits: tailscale ssh root@$RUNNER_IP."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "[UMN Personal Runner] Online as $RUNNER_IP; Tailscale SSH enabled; Docker daemon verified."
 
