@@ -22,4 +22,5 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@latest
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
       - name: Validate all GitHub Actions workflows
-        run: $HOME/go/bin/actionlint -color
+        run: |
+          "$HOME/go/bin/actionlint" -color
