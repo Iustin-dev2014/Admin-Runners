@@ -1,8 +1,13 @@
 name: UMN Personal Runner
+run-name: UMN Personal Runner — ${{ inputs.request_id }}
 
 'on':
   workflow_dispatch:
     inputs:
+      request_id:
+        description: Unique Admin request identifier
+        type: string
+        required: true
       tailscale_client_id:
         description: Tailscale federated OIDC client ID (non-secret)
         type: string
@@ -34,12 +39,14 @@ jobs:
       - name: Validate dispatch request
         shell: bash
         env:
+          REQUEST_ID: ${{ inputs.request_id }}
           CLIENT_ID: ${{ inputs.tailscale_client_id }}
           AUDIENCE: ${{ inputs.tailscale_audience }}
           ADMIN_IP: ${{ inputs.admin_tailscale_ip }}
           RUN_MINUTES: ${{ inputs.run_minutes }}
         run: |
           set -Eeuo pipefail
+          [[ "$REQUEST_ID" =~ ^[a-f0-9]{16}$ ]] || { echo "::error::Invalid Admin request ID."; exit 1; }
           [[ "$CLIENT_ID" =~ ^[A-Za-z0-9_-]{8,128}$ ]] || { echo "::error::Invalid Tailscale federated client ID."; exit 1; }
           [[ "$AUDIENCE" =~ ^[A-Za-z0-9._:/-]{8,256}$ ]] || { echo "::error::Invalid Tailscale federated audience."; exit 1; }
           python3 - "$ADMIN_IP" <<'PY'
@@ -99,8 +106,12 @@ jobs:
           STOP_FILE=/run/umn-personal-runner.stop
           START="$(date +%s)"
           DEADLINE=$((START + RUN_MINUTES * 60))
+          BOOT_DEADLINE=$((START + 45 * 60))
+          SEEN_NEXORA=0
+          IDLE_SINCE=0
           echo "[UMN Personal Runner] Waiting for authorized Admin commands; maximum lifetime ${RUN_MINUTES} minutes."
           while (( $(date +%s) < DEADLINE )); do
+            NOW="$(date +%s)"
             if [ -e "$STOP_FILE" ]; then
               echo "[UMN Personal Runner] Admin requested graceful retirement."
               exit 0
@@ -108,6 +119,20 @@ jobs:
             if ! tailscale status --json >/dev/null 2>&1; then
               echo "::error::Tailscale daemon became unavailable; retiring this runner."
               exit 1
+            fi
+            ACTIVE_CONTAINERS="$(docker ps -q --filter label=umn.nexora.managed=true | wc -l)"
+            if (( ACTIVE_CONTAINERS > 0 )); then
+              SEEN_NEXORA=1
+              IDLE_SINCE=0
+            elif (( SEEN_NEXORA == 1 )); then
+              if (( IDLE_SINCE == 0 )); then IDLE_SINCE="$NOW"; fi
+              if (( NOW - IDLE_SINCE >= 300 )); then
+                echo "[UMN Personal Runner] No NEXORA containers for five minutes; retiring idle runner."
+                exit 0
+              fi
+            elif (( NOW >= BOOT_DEADLINE )); then
+              echo "[UMN Personal Runner] No NEXORA allocation arrived within the 45-minute boot window; retiring unused runner."
+              exit 0
             fi
             sleep 10
           done
