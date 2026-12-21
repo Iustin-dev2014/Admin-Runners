@@ -1,0 +1,25 @@
+name: Validate workflows
+
+'on':
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install actionlint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          go install github.com/rhysd/actionlint/cmd/actionlint@latest
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+      - name: Validate all GitHub Actions workflows
+        run: "$HOME/go/bin/actionlint" -color
