@@ -12,7 +12,7 @@ The `UMN Personal Runner` workflow is started by Admin with four dispatch inputs
 - `admin_tailscale_ip` — current Admin Node Tailscale IPv4 address.
 - `run_minutes` — optional lifetime, 5–340 minutes.
 
-The workflow stores no repository secrets or variables. It uses GitHub Actions OIDC (`id-token: write`) and `tailscale/github-action@v4` to create an ephemeral device tagged `tag:umn-personal-runner`, enables Tailscale SSH, verifies Docker and Admin reachability, and waits for Admin commands. It retires itself if no NEXORA container is allocated within 45 minutes, or after five minutes with no active NEXORA containers. Admin can also retire the runner by connecting over Tailscale SSH and creating `/run/umn-personal-runner.stop`.
+The workflow stores no repository secrets or variables. The UMN GitHub App used by Admin must be installed on this repository with **Actions: write** permission so Admin can dispatch and monitor runs. It uses GitHub Actions OIDC (`id-token: write`) and `tailscale/github-action@v4` to create an ephemeral device tagged `tag:umn-personal-runner`, enables Tailscale SSH, verifies Docker and Admin reachability, and waits for Admin commands. It retires itself if no NEXORA container is allocated within 45 minutes, or after five minutes with no active NEXORA containers. Admin can also retire the runner by connecting over Tailscale SSH and creating `/run/umn-personal-runner.stop`.
 
 ## One-time Tailnet prerequisites
 
