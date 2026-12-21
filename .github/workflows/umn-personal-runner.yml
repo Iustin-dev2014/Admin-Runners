@@ -1,0 +1,114 @@
+name: UMN Personal Runner
+
+'on':
+  workflow_dispatch:
+    inputs:
+      tailscale_client_id:
+        description: Tailscale federated OIDC client ID (non-secret)
+        type: string
+        required: true
+      tailscale_audience:
+        description: Tailscale federated OIDC audience (non-secret)
+        type: string
+        required: true
+      admin_tailscale_ip:
+        description: Current Admin Node Tailscale IPv4 address
+        type: string
+        required: true
+      run_minutes:
+        description: Maximum runner lifetime in minutes
+        type: number
+        required: false
+        default: 340
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  personal-runner:
+    name: Join Tailnet and wait for Admin
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Validate dispatch request
+        shell: bash
+        env:
+          CLIENT_ID: ${{ inputs.tailscale_client_id }}
+          AUDIENCE: ${{ inputs.tailscale_audience }}
+          ADMIN_IP: ${{ inputs.admin_tailscale_ip }}
+          RUN_MINUTES: ${{ inputs.run_minutes }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$CLIENT_ID" =~ ^[A-Za-z0-9_-]{8,128}$ ]] || { echo "::error::Invalid Tailscale federated client ID."; exit 1; }
+          [[ "$AUDIENCE" =~ ^[A-Za-z0-9._:/-]{8,256}$ ]] || { echo "::error::Invalid Tailscale federated audience."; exit 1; }
+          python3 - "$ADMIN_IP" <<'PY'
+          import ipaddress,sys
+          address=ipaddress.ip_address(sys.argv[1])
+          if address.version != 4 or address not in ipaddress.ip_network("100.64.0.0/10"):
+              raise SystemExit("Admin address must be a Tailscale CGNAT IPv4 address in 100.64.0.0/10.")
+          PY
+          [[ "$RUN_MINUTES" =~ ^[0-9]+$ ]] && (( RUN_MINUTES >= 5 && RUN_MINUTES <= 340 )) || { echo "::error::run_minutes must be between 5 and 340."; exit 1; }
+          echo "[UMN Personal Runner] Dispatch parameters validated; no repository secrets or variables are required."
+
+      - name: Connect ephemeral runner to UMN Tailnet using GitHub OIDC
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ inputs.tailscale_client_id }}
+          audience: ${{ inputs.tailscale_audience }}
+          tags: tag:umn-personal-runner
+          ping: ${{ inputs.admin_tailscale_ip }}
+
+      - name: Enable Tailscale SSH and verify Admin reachability
+        id: register
+        shell: bash
+        env:
+          ADMIN_IP: ${{ inputs.admin_tailscale_ip }}
+        run: |
+          set -Eeuo pipefail
+          sudo tailscale set --ssh=true
+          RUNNER_IP="$(tailscale ip -4 | head -n1)"
+          [[ "$RUNNER_IP" =~ ^100\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tailscale did not assign a valid runner IPv4 address."; exit 1; }
+          tailscale ping --timeout=30s "$ADMIN_IP"
+          docker info >/dev/null
+          MODEL="$(awk -F: '/model name/ {gsub(/^[ \t]+/, "", $2); print $2; exit}' /proc/cpuinfo)"
+          FLAGS="$(awk -F: '/^flags/ {print $2; exit}' /proc/cpuinfo)"
+          RAM_MIB="$(awk '/MemTotal:/ {print int($2/1024)}' /proc/meminfo)"
+          CORES="$(nproc)"
+          printf 'runner_ip=%s\n' "$RUNNER_IP" >> "$GITHUB_OUTPUT"
+          {
+            echo "## UMN Personal Runner online"
+            echo
+            echo "- Tailscale IPv4: `$RUNNER_IP`"
+            echo "- CPU: `$MODEL`"
+            echo "- vCPU: `$CORES`"
+            echo "- RAM: `$RAM_MIB MiB`"
+            echo "- AVX-512F: `$(grep -qw avx512f <<< "$FLAGS" && echo yes || echo no)`"
+            echo "- AMX: `$(grep -qw amx_tile <<< "$FLAGS" && grep -qw amx_int8 <<< "$FLAGS" && grep -qw amx_bf16 <<< "$FLAGS" && echo yes || echo no)`"
+            echo
+            echo "Admin Node can connect with Tailscale SSH when its tailnet SSH policy permits: `tailscale ssh root@$RUNNER_IP`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "[UMN Personal Runner] Online as $RUNNER_IP; Tailscale SSH enabled; Docker daemon verified."
+
+      - name: Keep runner available for Admin commands
+        shell: bash
+        env:
+          RUN_MINUTES: ${{ inputs.run_minutes }}
+        run: |
+          set -Eeuo pipefail
+          STOP_FILE=/run/umn-personal-runner.stop
+          START="$(date +%s)"
+          DEADLINE=$((START + RUN_MINUTES * 60))
+          echo "[UMN Personal Runner] Waiting for authorized Admin commands; maximum lifetime ${RUN_MINUTES} minutes."
+          while (( $(date +%s) < DEADLINE )); do
+            if [ -e "$STOP_FILE" ]; then
+              echo "[UMN Personal Runner] Admin requested graceful retirement."
+              exit 0
+            fi
+            if ! tailscale status --json >/dev/null 2>&1; then
+              echo "::error::Tailscale daemon became unavailable; retiring this runner."
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "[UMN Personal Runner] Maximum lifetime reached; retiring ephemeral runner."
