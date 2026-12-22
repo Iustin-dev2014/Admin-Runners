@@ -102,7 +102,7 @@ jobs:
           API_ROOT="${GITHUB_API_URL:-https://api.github.com}"
           RESPONSE_URL="$API_ROOT/repos/$GITHUB_REPOSITORY/contents/umn-runner-auth/$REQUEST_ID.json?ref=$AUTH_BRANCH"
           READY=false
-          for attempt in $(seq 1 120); do
+          for _attempt in $(seq 1 120); do
             HTTP_CODE="$(curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' \
               -H "Authorization: Bearer $GITHUB_TOKEN" \
               -H "Accept: application/vnd.github+json" "$RESPONSE_URL")"
@@ -160,7 +160,7 @@ jobs:
           sudo systemctl stop tailscaled 2>/dev/null || true
           sudo systemctl start tailscaled
           READY=false
-          for attempt in $(seq 1 60); do
+          for _attempt in $(seq 1 60); do
             if sudo tailscale status --json >/dev/null 2>&1; then READY=true; break; fi
             sleep 2
           done
