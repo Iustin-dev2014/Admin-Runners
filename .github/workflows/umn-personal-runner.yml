@@ -36,6 +36,8 @@ jobs:
   personal-runner:
     name: Join Tailnet and wait for Admin
     runs-on: ubuntu-latest
+    env:
+      NEXORA_IMAGE: umn-nexora:2026.12.21-r29-vgpu-hybrid-3.0
     timeout-minutes: 350
     steps:
       - name: Validate dispatch request
