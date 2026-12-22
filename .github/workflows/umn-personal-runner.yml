@@ -48,16 +48,114 @@ jobs:
           fi
           echo "[UMN Personal Runner] Dispatch parameters validated."
 
-      - name: Connect to UMN Tailnet using the Admin Node auth-key method
+      - name: Generate one-run RSA keypair and publish only its public key
         shell: bash
         env:
-          TS_CLIENT_SECRET: ${{ secrets.UMN_TS_PERSONAL_RUNNER_AUTH_KEY }}
+          REQUEST_ID: ${ inputs.request_id }}
         run: |
           set -Eeuo pipefail
-          if [[ -z "${TS_CLIENT_SECRET:-}" ]]; then
-            echo "::error::Missing repository Actions secret UMN_TS_PERSONAL_RUNNER_AUTH_KEY. Configure a preauthorized ephemeral auth key tagged tag:umn-personal-runner."
+          python3 -m pip install --disable-pip-version-check --quiet cryptography
+          umask 077
+          KEY_DIR="$RUNNER_TEMP/umn-personal-runner-auth"
+          mkdir -p "$KEY_DIR"
+          export KEY_DIR REQUEST_ID
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric import rsa
+          root=Path(os.environ["KEY_DIR"])
+          private=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+          private_pem=private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+          public_pem=private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo)
+          private_path=root/"runner-private-key.pem"
+          private_path.write_bytes(private_pem)
+          os.chmod(private_path,0o600)
+          (root/"runner-public-key.json").write_text(json.dumps({
+              "request_id":os.environ["REQUEST_ID"],
+              "workflow_run_id":int(os.environ["GITHUB_RUN_ID"]),
+              "public_key_pem":public_pem.decode("ascii")
+          }),encoding="utf-8")
+          PY
+          echo "[UMN Personal Runner] Ephemeral RSA keypair generated; private key remains on this runner."
+      - name: Upload public-key artifact for Admin
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-public-key-${ inputs.request_id }}
+          path: ${ runner.temp }}/umn-personal-runner-auth/runner-public-key.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Retrieve and decrypt the one-use Admin-issued Tailscale key
+        shell: bash
+        env:
+          REQUEST_ID: ${ inputs.request_id }}
+          GITHUB_TOKEN: ${ github.token }}
+        run: |
+          set -Eeuo pipefail
+          KEY_DIR="$RUNNER_TEMP/umn-personal-runner-auth"
+          PRIVATE_KEY="$KEY_DIR/runner-private-key.pem"
+          RESPONSE_FILE="$KEY_DIR/encrypted-response.json"
+          AUTH_FILE="$KEY_DIR/tailscale-auth-key"
+          AUTH_BRANCH="umn-runner-auth-$REQUEST_ID"
+          API_ROOT="${GITHUB_API_URL:-https://api.github.com}"
+          RESPONSE_URL="$API_ROOT/repos/$GITHUB_REPOSITORY/contents/umn-runner-auth/$REQUEST_ID.json?ref=$AUTH_BRANCH"
+          READY=false
+          for attempt in $(seq 1 120); do
+            HTTP_CODE="$(curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" "$RESPONSE_URL")"
+            if [[ "$HTTP_CODE" == "200" ]]; then READY=true; break; fi
+            if [[ "$HTTP_CODE" != "404" ]]; then
+              echo "::error::Admin encrypted-key endpoint returned HTTP $HTTP_CODE."
+              exit 1
+            fi
+            sleep 3
+          done
+          if [[ "$READY" != true ]]; then
+            echo "::error::Admin did not publish the encrypted Tailscale key within six minutes."
             exit 1
           fi
+          export REQUEST_ID RESPONSE_FILE PRIVATE_KEY AUTH_FILE
+          python3 - <<'PY'
+          import base64,json,os
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          response=json.loads(Path(os.environ["RESPONSE_FILE"]).read_text())
+          if response.get("encoding")!="base64" or not response.get("content"):
+              raise SystemExit("Unexpected GitHub Contents API response.")
+          payload=json.loads(base64.b64decode(response["content"],validate=True))
+          if payload.get("request_id")!=os.environ["REQUEST_ID"]:
+              raise SystemExit("Encrypted Tailscale response request ID mismatch.")
+          if int(payload.get("workflow_run_id") or 0)!=int(os.environ["GITHUB_RUN_ID"]):
+              raise SystemExit("Encrypted Tailscale response workflow run mismatch.")
+          private=serialization.load_pem_private_key(Path(os.environ["PRIVATE_KEY"]).read_bytes(),password=None)
+          ciphertext=base64.b64decode(payload["ciphertext_b64"],validate=True)
+          key=private.decrypt(ciphertext,padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          if not key.startswith(b"tskey-"):
+              raise SystemExit("Admin-issued Tailscale credential has an invalid format.")
+          output=Path(os.environ["AUTH_FILE"])
+          output.write_bytes(key)
+          os.chmod(output,0o600)
+          PY
+          rm -f "$PRIVATE_KEY"
+          echo "[UMN Personal Runner] Encrypted Admin-issued key decrypted locally; private key erased."
+
+      - name: Connect to UMN Tailnet using the Admin-issued ephemeral key
+        shell: bash
+        env:
+          ADMIN_IP: ${ inputs.admin_tailscale_ip }}
+        run: |
+          set -Eeuo pipefail
+          AUTH_FILE="$RUNNER_TEMP/umn-personal-runner-auth/tailscale-auth-key"
+          if [[ ! -s "$AUTH_FILE" ]]; then
+            echo "::error::The encrypted Admin-issued Tailscale key was not recovered."
+            exit 1
+          fi
+          TS_AUTH_KEY="$(cat "$AUTH_FILE")"
+          rm -f "$AUTH_FILE"
           curl -fsSL --retry 5 --retry-delay 2 https://tailscale.com/install.sh | sh
           sudo systemctl stop tailscaled 2>/dev/null || true
           sudo systemctl start tailscaled
@@ -67,20 +165,26 @@ jobs:
             sleep 2
           done
           if [[ "$READY" != true ]]; then
+            unset TS_AUTH_KEY
             echo "::error::Tailscale daemon did not become ready within 120 seconds."
             sudo systemctl status --no-pager -l tailscaled || true
             sudo journalctl -u tailscaled --no-pager -n 100 || true
             exit 1
           fi
-          RUNNER_HOSTNAME="umn-personal-runner-${GITHUB_RUN_ID}"
-          if ! sudo tailscale up --auth-key="${TS_CLIENT_SECRET}?ephemeral=true&preauthorized=true" --accept-dns=false --advertise-tags=tag:umn-personal-runner --hostname="$RUNNER_HOSTNAME" --operator="$USER" --ssh; then
-            echo "::error::Tailscale auth-key enrollment failed. Diagnostic evidence follows (auth key is never printed)."
+          RUNNER_HOSTNAME="umn-personal-runner-$GITHUB_RUN_ID"
+          if ! sudo tailscale up --auth-key="$TS_AUTH_KEY" --accept-dns=false \
+            --advertise-tags=tag:umn-personal-runner --hostname="$RUNNER_HOSTNAME" \
+            --operator="$USER" --ssh; then
+            unset TS_AUTH_KEY
+            echo "::error::Admin-issued ephemeral Tailscale enrollment failed; auth key is never printed."
             sudo systemctl status --no-pager -l tailscaled || true
             sudo journalctl -u tailscaled --no-pager -n 120 || true
             exit 1
           fi
+          unset TS_AUTH_KEY
           sudo tailscale set --operator="$USER" --accept-dns=false
-          echo "[UMN Personal Runner] Joined the UMN Tailnet with the same auth-key enrollment flow as Admin Node."
+          rm -rf "$RUNNER_TEMP/umn-personal-runner-auth"
+          echo "[UMN Personal Runner] Joined Tailnet using the one-use key issued by Admin Node."
 
       - name: Enable Tailscale SSH and verify Admin reachability
         id: register
