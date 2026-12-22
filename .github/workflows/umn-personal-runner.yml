@@ -212,7 +212,7 @@ jobs:
           PING_OUTPUT="$(tailscale ping --timeout=30s "$ADMIN_IP" 2>&1)"
           PING_STATUS=$?
           set -e
-          printf '%s\\n' "$PING_OUTPUT"
+          printf '%s\n' "$PING_OUTPUT"
           if ! grep -F "pong from" <<< "$PING_OUTPUT" | grep -Fq "($ADMIN_IP)"; then
             echo "::error::Personal Runner received no Tailscale pong from Admin ($ADMIN_IP); ping exit status: $PING_STATUS."
             exit 1
