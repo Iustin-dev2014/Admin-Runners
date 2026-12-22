@@ -76,7 +76,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, time, urllib.request
           text=pathlib.Path("/proc/cpuinfo").read_text(errors="replace")
-          records=[block for block in text.split("\\n\\n") if block.strip()]
+          records=[block for block in text.split("\n\n") if block.strip()]
           flag_sets=[]
           models=set()
           for block in records:
