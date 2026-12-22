@@ -33,7 +33,9 @@ permissions:
 jobs:
   personal-runner:
     name: Join Tailnet and wait for Admin
-    runs-on: ubuntu-latest
+    # Ubuntu 26.04 currently emits `sudo -E` environment-preservation warnings in the
+    # Tailscale action. Pin to 24.04 until the upstream action/image combination is verified.
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       - name: Validate dispatch request
