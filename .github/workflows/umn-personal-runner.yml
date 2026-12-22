@@ -20,6 +20,7 @@ run-name: UMN Personal Runner — ${{ inputs.request_id }}
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   personal-runner:
@@ -47,6 +48,46 @@ jobs:
             exit 1
           fi
           echo "[UMN Personal Runner] Dispatch parameters validated."
+
+      # Build the immutable NEXORA image before this runner joins the tailnet.
+      # BuildKit's GitHub Actions cache survives ephemeral runner VMs and keeps
+      # the expensive dependency layers warm across independent workflow runs.
+      - name: Checkout NEXORA image sources
+        uses: actions/checkout@v4
+        with:
+          repository: Iustin-dev2014/Admin
+          ref: main
+          path: admin-source
+          fetch-depth: 1
+
+      - name: Set up BuildKit with persistent workflow cache
+        uses: docker/setup-buildx-action@v3
+
+      - name: Preload NEXORA image from persistent BuildKit cache
+        shell: bash
+        env:
+          NEXORA_IMAGE: umn-nexora:2026.12.21-r28-vgpu-vulkan-2.8
+        run: |
+          set -Eeuo pipefail
+          SOURCE_SHA="$(git -C admin-source rev-parse HEAD)"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Could not identify the NEXORA source revision."; exit 1; }
+          CONTEXT="$RUNNER_TEMP/umn-nexora-build-context"
+          mkdir -p "$CONTEXT/root-control" "$CONTEXT/python-sdk" "$CONTEXT/vgpu-driver"
+          cp admin-source/nexora/Dockerfile "$CONTEXT/Dockerfile"
+          cp admin-source/nexora/vgpu-command "$CONTEXT/vgpu-command"
+          cp -a admin-source/nexora/root-control/. "$CONTEXT/root-control/"
+          cp -a admin-source/nexora/python-sdk/. "$CONTEXT/python-sdk/"
+          cp -a admin-source/vgpu-driver/. "$CONTEXT/vgpu-driver/"
+          echo "[NEXORA prewarm] Building $NEXORA_IMAGE for source $SOURCE_SHA using persistent BuildKit cache."
+          docker buildx build --load --progress=plain \
+            --cache-from type=gha,scope=umn-nexora-image \
+            --cache-to type=gha,scope=umn-nexora-image,mode=max \
+            --label "umn.nexora.source-sha=$SOURCE_SHA" \
+            --tag "$NEXORA_IMAGE" \
+            --file "$CONTEXT/Dockerfile" "$CONTEXT"
+          ACTUAL_SHA="$(docker image inspect "$NEXORA_IMAGE" --format '{{ index .Config.Labels "umn.nexora.source-sha" }}')"
+          [[ "$ACTUAL_SHA" == "$SOURCE_SHA" ]] || { echo "::error::Preloaded NEXORA image source label mismatch."; exit 1; }
+          echo "[NEXORA prewarm] Image is loaded and source-verified; Admin's stage 5 can reuse it without rebuilding."
 
       - name: Generate one-run RSA keypair and publish only its public key
         shell: bash
