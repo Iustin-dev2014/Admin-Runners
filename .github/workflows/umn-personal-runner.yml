@@ -126,13 +126,22 @@ jobs:
           response=json.loads(Path(os.environ["RESPONSE_FILE"]).read_text())
           if response.get("encoding")!="base64" or not response.get("content"):
               raise SystemExit("Unexpected GitHub Contents API response.")
-          payload=json.loads(base64.b64decode(response["content"],validate=True))
+          def decode_base64(value, field):
+              if not isinstance(value, str) or not value.strip():
+                  raise SystemExit(f"GitHub encrypted response has no {field}.")
+              # GitHub Contents API may wrap Base64 content with whitespace/newlines.
+              compact = "".join(value.split())
+              try:
+                  return base64.b64decode(compact, validate=True)
+              except (ValueError, base64.binascii.Error) as exc:
+                  raise SystemExit(f"GitHub encrypted response contains invalid Base64 in {field}.") from exc
+          payload=json.loads(decode_base64(response["content"], "content"))
           if payload.get("request_id")!=os.environ["REQUEST_ID"]:
               raise SystemExit("Encrypted Tailscale response request ID mismatch.")
           if int(payload.get("workflow_run_id") or 0)!=int(os.environ["GITHUB_RUN_ID"]):
               raise SystemExit("Encrypted Tailscale response workflow run mismatch.")
           private=serialization.load_pem_private_key(Path(os.environ["PRIVATE_KEY"]).read_bytes(),password=None)
-          ciphertext=base64.b64decode(payload["ciphertext_b64"],validate=True)
+          ciphertext=decode_base64(payload.get("ciphertext_b64"), "ciphertext_b64")
           key=private.decrypt(ciphertext,padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
           if not key.startswith(b"tskey-"):
               raise SystemExit("Admin-issued Tailscale credential has an invalid format.")
