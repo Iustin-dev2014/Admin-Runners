@@ -253,7 +253,7 @@ jobs:
           STOP_FILE=/run/umn-personal-runner.stop
           START="$(date +%s)"
           DEADLINE=$((START + RUN_MINUTES * 60))
-          BOOT_DEADLINE=$((START + 45 * 60))
+          BOOT_DEADLINE=$((START + 90 * 60))
           SEEN_NEXORA=0
           IDLE_SINCE=0
           echo "[UMN Personal Runner] Waiting for authorized Admin commands; maximum lifetime ${RUN_MINUTES} minutes."
@@ -278,7 +278,7 @@ jobs:
                 exit 0
               fi
             elif (( NOW >= BOOT_DEADLINE )); then
-              echo "[UMN Personal Runner] No NEXORA allocation arrived within the 45-minute boot window; retiring unused runner."
+              echo "[UMN Personal Runner] No NEXORA allocation arrived within the 90-minute boot window; retiring unused runner."
               exit 0
             fi
             sleep 10
