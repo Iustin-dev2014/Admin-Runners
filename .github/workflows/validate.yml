@@ -55,6 +55,9 @@ jobs:
           admission = workflow.index("First-step CPU admission")
           tailnet = workflow.index("Connect to UMN Tailnet")
           assert admission < tailnet, "AVX-512 admission must run before Tailnet enrollment"
-          assert workflow.index("First-step CPU admission") < workflow.index("Checkout NEXORA image sources")
-          print("Personal Runner AVX-512 opt-in, per-vCPU flag intersection, Admin retry budget and pre-tailnet cancellation: PASS")
+          assert "Checkout NEXORA image sources" not in workflow
+          assert "Set up BuildKit with persistent workflow cache" not in workflow
+          assert "Preload NEXORA image from persistent BuildKit cache" not in workflow
+          assert "docker buildx build" not in workflow
+          print("Personal Runner AVX-512 admission and zero-build startup contract: PASS")
           PY
