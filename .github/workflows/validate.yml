@@ -33,6 +33,7 @@ jobs:
           workflow = Path(".github/workflows/umn-personal-runner.yml").read_text(encoding="utf-8")
           required = [
               "require_avx512:",
+              "NEXORA_IMAGE: umn-nexora:2026.12.21-r29-vgpu-hybrid-3.0",
               "avx512_retries_remaining:",
               "First-step CPU admission",
               "REQUIRE_AVX512:",
