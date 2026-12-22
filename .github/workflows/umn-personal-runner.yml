@@ -205,7 +205,23 @@ jobs:
           sudo tailscale set --ssh=true
           RUNNER_IP="$(tailscale ip -4 | head -n1)"
           [[ "$RUNNER_IP" =~ ^100\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tailscale did not assign a valid runner IPv4 address."; exit 1; }
-          tailscale ping --timeout=30s "$ADMIN_IP"
+          # DERP relay is a valid Tailnet path. "tailscale ping" can print
+          # successful pong replies via DERP and still exit 1 when no direct
+          # UDP path can be established. Accept a verified Admin pong either way.
+          set +e
+          PING_OUTPUT="$(tailscale ping --timeout=30s "$ADMIN_IP" 2>&1)"
+          PING_STATUS=$?
+          set -e
+          printf '%s\\n' "$PING_OUTPUT"
+          if ! grep -F "pong from" <<< "$PING_OUTPUT" | grep -Fq "($ADMIN_IP)"; then
+            echo "::error::Personal Runner received no Tailscale pong from Admin ($ADMIN_IP); ping exit status: $PING_STATUS."
+            exit 1
+          fi
+          if (( PING_STATUS != 0 )); then
+            echo "[UMN Personal Runner] Admin is reachable through Tailscale relay; direct peer-to-peer path is unavailable, continuing via DERP."
+          else
+            echo "[UMN Personal Runner] Admin is reachable through Tailscale."
+          fi
           docker info >/dev/null
           MODEL="$(awk -F: '/model name/ {gsub(/^[ \t]+/, "", $2); print $2; exit}' /proc/cpuinfo)"
           FLAGS="$(awk -F: '/^flags/ {print $2; exit}' /proc/cpuinfo)"
