@@ -24,3 +24,34 @@ jobs:
       - name: Validate all GitHub Actions workflows
         run: |
           "$HOME/go/bin/actionlint" -color
+
+      - name: Verify first-step AVX-512 opt-in and Admin-bounded replacement chain
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          workflow = Path(".github/workflows/umn-personal-runner.yml").read_text(encoding="utf-8")
+          required = [
+              "require_avx512:",
+              "avx512_retries_remaining:",
+              "First-step CPU admission",
+              'REQUIRE_AVX512: ${{ inputs.require_avx512 }}',
+              'RETRIES_REMAINING: ${{ inputs.avx512_retries_remaining }}',
+              'flags=set.intersection(*flag_sets) if flag_sets else set()',
+              'if required and "avx512f" not in flags:',
+              'if remaining==0:',
+              '"avx512_retries_remaining":str(remaining-1)',
+              'umn-personal-runner.yml/dispatches',
+              'RUNNER_HOSTNAME="$RUNNER_HOSTNAME-avx512"',
+              'if [[ "$REQUIRE_AVX512" == "true" ]]; then',
+              'permissions:',
+              '  actions: write',
+          ]
+          missing = [item for item in required if item not in workflow]
+          assert not missing, "Personal Runner AVX-512 admission contract missing: " + repr(missing)
+          admission = workflow.index("First-step CPU admission")
+          tailnet = workflow.index("Connect to UMN Tailnet")
+          assert admission < tailnet, "AVX-512 admission must run before Tailnet enrollment"
+          assert workflow.index("First-step CPU admission") < workflow.index("Checkout NEXORA image sources")
+          print("Personal Runner AVX-512 opt-in, per-vCPU flag intersection, Admin retry budget and pre-tailnet cancellation: PASS")
+          PY
