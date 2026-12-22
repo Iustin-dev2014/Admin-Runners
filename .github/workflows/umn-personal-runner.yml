@@ -49,6 +49,8 @@ jobs:
           [[ "$REQUEST_ID" =~ ^[a-f0-9]{16}$ ]] || { echo "::error::Invalid Admin request ID."; exit 1; }
           [[ "$CLIENT_ID" =~ ^[A-Za-z0-9_-]{8,128}$ ]] || { echo "::error::Invalid Tailscale federated client ID."; exit 1; }
           [[ "$AUDIENCE" =~ ^[A-Za-z0-9._:/-]{8,256}$ ]] || { echo "::error::Invalid Tailscale federated audience."; exit 1; }
+          EXPECTED_AUDIENCE="api.tailscale.com/${CLIENT_ID}"
+          [[ "$AUDIENCE" == "$EXPECTED_AUDIENCE" ]] || { echo "::error::Audience does not match the Tailscale-generated audience for this Client ID. Expected: $EXPECTED_AUDIENCE"; exit 1; }
           python3 - "$ADMIN_IP" <<'PY'
           import ipaddress,sys
           address=ipaddress.ip_address(sys.argv[1])
@@ -60,6 +62,43 @@ jobs:
             exit 1
           fi
           echo "[UMN Personal Runner] Dispatch parameters validated; no repository secrets or variables are required."
+
+      - name: Preflight GitHub OIDC claims for Tailscale federation
+        shell: bash
+        env:
+          EXPECTED_AUDIENCE: api.tailscale.com/${{ inputs.tailscale_client_id }}
+        run: |
+          set -Eeuo pipefail
+          TOKEN_JSON="$(curl --fail --silent --show-error \\
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \\
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${EXPECTED_AUDIENCE}")"
+          OIDC_TOKEN="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])' <<< "$TOKEN_JSON")"
+          export OIDC_TOKEN EXPECTED_AUDIENCE
+          python3 - <<'PY'
+          import os, json, base64, sys
+          token=os.environ["OIDC_TOKEN"]
+          try:
+              payload=token.split(".")[1]
+              payload += "=" * (-len(payload) % 4)
+              claims=json.loads(base64.urlsafe_b64decode(payload))
+          except Exception as exc:
+              raise SystemExit(f"Could not decode GitHub OIDC claims: {type(exc).__name__}")
+          expected={
+              "iss":"https://token.actions.githubusercontent.com",
+              "aud":os.environ["EXPECTED_AUDIENCE"],
+              "repository":"Iustin-dev2014/Admin-Runners",
+              "ref":"refs/heads/main",
+          }
+          safe={key:claims.get(key) for key in ("iss","aud","sub","repository","repository_owner","ref","workflow","job_workflow_ref")}
+          print("[UMN Personal Runner] GitHub OIDC claim preflight (JWT itself is never logged):")
+          print(json.dumps(safe,indent=2,sort_keys=True))
+          mismatches=[f"{key}: expected {value!r}, received {claims.get(key)!r}" for key,value in expected.items() if claims.get(key)!=value]
+          if mismatches:
+              print("::error::GitHub OIDC claims do not match the expected Admin-Runners main workflow identity.")
+              for item in mismatches: print(f"::error::{item}")
+              raise SystemExit(1)
+          print("[UMN Personal Runner] Issuer, audience, repository and main ref claims are correct.")
+          PY
 
       - name: Connect ephemeral runner to UMN Tailnet using GitHub OIDC
         uses: tailscale/github-action@v4
