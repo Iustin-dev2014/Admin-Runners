@@ -158,7 +158,7 @@ jobs:
       - name: Preload NEXORA image from persistent BuildKit cache
         shell: bash
         env:
-          NEXORA_IMAGE: umn-nexora:2026.12.21-r28-vgpu-vulkan-2.8
+          NEXORA_IMAGE: umn-nexora:2026.12.21-r29-vgpu-hybrid-3.0
         run: |
           set -Eeuo pipefail
           SOURCE_SHA="$(git -C admin-source rev-parse HEAD)"
