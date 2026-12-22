@@ -1,5 +1,5 @@
 name: UMN Personal Runner
-run-name: UMN Personal Runner — ${{ inputs.request_id }}
+run-name: UMN Personal Runner — ${{ inputs.request_id }} — AVX512 retries left ${{ inputs.avx512_retries_remaining }}
 
 'on':
   workflow_dispatch:
@@ -17,6 +17,16 @@ run-name: UMN Personal Runner — ${{ inputs.request_id }}
         type: number
         required: false
         default: 340
+      require_avx512:
+        description: Require AVX-512F before this runner may join the UMN tailnet
+        type: boolean
+        required: false
+        default: false
+      avx512_retries_remaining:
+        description: Admin-issued remaining replacement budget; do not edit
+        type: number
+        required: false
+        default: 0
 
 permissions:
   contents: read
@@ -48,6 +58,88 @@ jobs:
             exit 1
           fi
           echo "[UMN Personal Runner] Dispatch parameters validated."
+
+      # Match Admin Node's first-step CPU admission: an incompatible VM is
+      # never enrolled into the tailnet and never becomes visible to NEXORA.
+      - name: First-step CPU admission — optional AVX-512 with Admin retry budget
+        id: cpu-admission
+        shell: bash
+        env:
+          REQUIRE_AVX512: ${{ inputs.require_avx512 }}
+          RETRIES_REMAINING: ${{ inputs.avx512_retries_remaining }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          ADMIN_IP: ${{ inputs.admin_tailscale_ip }}
+          RUN_MINUTES: ${{ inputs.run_minutes }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, time, urllib.request
+          text=pathlib.Path("/proc/cpuinfo").read_text(errors="replace")
+          records=[block for block in text.split("\\n\\n") if block.strip()]
+          flag_sets=[]
+          models=set()
+          for block in records:
+              item={}
+              for line in block.splitlines():
+                  if ":" in line:
+                      key,value=line.split(":",1);item[key.strip().lower()]=value.strip()
+              if item:
+                  flag_sets.append(set((item.get("flags") or item.get("features") or "").lower().split()))
+                  models.add(item.get("model name") or item.get("hardware") or "unknown")
+          flags=set.intersection(*flag_sets) if flag_sets else set()
+          model=" / ".join(sorted(models)) or "unknown"
+          required=os.environ.get("REQUIRE_AVX512","false").lower()=="true"
+          remaining=int(os.environ.get("RETRIES_REMAINING","0"))
+          print("========== UMN PERSONAL RUNNER FIRST-STEP CPU ADMISSION ==========")
+          print("CPU model:",model)
+          print("Logical CPUs:",len(flag_sets))
+          print("AVX512F:","present" if "avx512f" in flags else "MISSING")
+          print("AVX-512 required by user:",required)
+          print("Admin-authorized replacement budget:",remaining)
+          if remaining<0 or remaining>10:
+              raise SystemExit("Admin-issued AVX-512 retry budget must be between 0 and 10.")
+          if required and "avx512f" not in flags:
+              if remaining==0:
+                  raise SystemExit("AVX-512F is missing and the Admin-authorized replacement budget is exhausted; this runner will not join the UMN tailnet.")
+              payload={"ref":"main","inputs":{
+                  "request_id":os.environ["REQUEST_ID"],
+                  "admin_tailscale_ip":os.environ["ADMIN_IP"],
+                  "run_minutes":str(os.environ["RUN_MINUTES"]),
+                  "require_avx512":"true",
+                  "avx512_retries_remaining":str(remaining-1)}}
+              token=os.environ.get("GITHUB_TOKEN","")
+              repo=os.environ.get("GITHUB_REPOSITORY","")
+              if not token or not repo:
+                  raise SystemExit("GitHub Actions dispatch credentials are missing; refusing to admit a non-AVX-512 runner.")
+              api="https://api.github.com/repos/"+repo+"/actions/workflows/umn-personal-runner.yml/dispatches"
+              request=urllib.request.Request(api,data=json.dumps(payload).encode(),headers={
+                  "Authorization":"Bearer "+token,"Accept":"application/vnd.github+json",
+                  "X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"},method="POST")
+              with urllib.request.urlopen(request,timeout=20) as response:
+                  if response.status not in (201,204):raise SystemExit("GitHub rejected the replacement runner dispatch.")
+              # Wait until the replacement is visible before this run completes.
+              # Admin's poller then observes the newest attempt instead of this
+              # intentionally retired, incompatible workflow.
+              runs_url="https://api.github.com/repos/"+repo+"/actions/workflows/umn-personal-runner.yml/runs?per_page=50"
+              deadline=time.monotonic()+60
+              while time.monotonic()<deadline:
+                  req=urllib.request.Request(runs_url,headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json"})
+                  with urllib.request.urlopen(req,timeout=20) as response:data=json.load(response)
+                  replacement=next((r for r in data.get("workflow_runs",[])
+                      if int(r.get("id") or 0)!=int(os.environ["GITHUB_RUN_ID"])
+                      and os.environ["REQUEST_ID"] in str(r.get("display_title") or r.get("name") or "")),None)
+                  if replacement:
+                      print("::notice::AVX-512F missing; incompatible runner retired before tailnet enrollment. Replacement workflow #"+str(replacement["id"])+" dispatched; remaining budget "+str(remaining-1)+".")
+                      raise SystemExit(0)
+                  time.sleep(2)
+              raise SystemExit("Replacement workflow was accepted but did not become visible within 60 seconds; this incompatible runner will not join the tailnet.")
+          if required:
+              print("::notice::AVX-512F verified. This runner may proceed to the UMN tailnet.")
+          else:
+              print("::notice::AVX-512 admission was not requested; continuing with the standard compatibility policy.")
+          print("=================================================================")
+          PY
 
       # Build the immutable NEXORA image before this runner joins the tailnet.
       # BuildKit's GitHub Actions cache survives ephemeral runner VMs and keeps
@@ -200,6 +292,7 @@ jobs:
         shell: bash
         env:
           ADMIN_IP: ${{ inputs.admin_tailscale_ip }}
+          REQUIRE_AVX512: ${{ inputs.require_avx512 }}
         run: |
           set -Eeuo pipefail
           AUTH_FILE="$RUNNER_TEMP/umn-personal-runner-auth/tailscale-auth-key"
@@ -225,6 +318,7 @@ jobs:
             exit 1
           fi
           RUNNER_HOSTNAME="umn-personal-runner-$GITHUB_RUN_ID"
+          if [[ "$REQUIRE_AVX512" == "true" ]]; then RUNNER_HOSTNAME="$RUNNER_HOSTNAME-avx512"; fi
           if ! sudo tailscale up --auth-key="$TS_AUTH_KEY" --accept-dns=false \
             --advertise-tags=tag:umn-personal-runner --hostname="$RUNNER_HOSTNAME" \
             --operator="$USER" --ssh; then
