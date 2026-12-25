@@ -301,7 +301,7 @@ jobs:
           RUNNER_HOSTNAME="umn-personal-runner-$GITHUB_RUN_ID"
           if [[ "$REQUIRE_AVX512" == "true" ]]; then RUNNER_HOSTNAME="$RUNNER_HOSTNAME-avx512"; fi
           if ! sudo tailscale up --auth-key="$TS_AUTH_KEY" --accept-dns=false \
-            --advertise-tags=tag:umn-personal-runner --hostname="$RUNNER_HOSTNAME" \
+            --advertise-tags=tag:umn-instance --hostname="$RUNNER_HOSTNAME" \
             --operator="$USER" --ssh; then
             unset TS_AUTH_KEY
             echo "::error::Admin-issued ephemeral Tailscale enrollment failed; auth key is never printed."
