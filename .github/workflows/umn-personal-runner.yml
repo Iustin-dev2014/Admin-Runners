@@ -22,6 +22,11 @@ run-name: UMN Personal Runner — ${{ inputs.request_id }} — AVX512 retries le
         type: boolean
         required: false
         default: false
+      require_amx:
+        description: Require an Intel CPU exposing AMX-TILE, AMX-INT8 and AMX-BF16
+        type: boolean
+        required: false
+        default: false
       avx512_retries_remaining:
         description: Admin-issued remaining replacement budget; do not edit
         type: number
@@ -68,6 +73,7 @@ jobs:
         shell: bash
         env:
           REQUIRE_AVX512: ${{ inputs.require_avx512 }}
+          REQUIRE_AMX: ${{ inputs.require_amx }}
           RETRIES_REMAINING: ${{ inputs.avx512_retries_remaining }}
           REQUEST_ID: ${{ inputs.request_id }}
           ADMIN_IP: ${{ inputs.admin_tailscale_ip }}
@@ -81,6 +87,7 @@ jobs:
           records=[block for block in text.split("\n\n") if block.strip()]
           flag_sets=[]
           models=set()
+          vendors=set()
           for block in records:
               item={}
               for line in block.splitlines():
@@ -89,10 +96,15 @@ jobs:
               if item:
                   flag_sets.append(set((item.get("flags") or item.get("features") or "").lower().split()))
                   models.add(item.get("model name") or item.get("hardware") or "unknown")
+              vendors.add(item.get("vendor_id") or item.get("vendor") or "unknown")
           flags=set.intersection(*flag_sets) if flag_sets else set()
           model=" / ".join(sorted(models)) or "unknown"
           required=os.environ.get("REQUIRE_AVX512","false").lower()=="true"
+          require_amx=os.environ.get("REQUIRE_AMX","false").lower()=="true"
           remaining=int(os.environ.get("RETRIES_REMAINING","0"))
+          missing_avx512=required and "avx512f" not in flags
+          amx=["amx_tile","amx_int8","amx_bf16"]
+          missing_amx=require_amx and (not vendors or any(vendor not in {"GenuineIntel","Intel"} for vendor in vendors) or any(feature not in flags for feature in amx))
           print("========== UMN PERSONAL RUNNER FIRST-STEP CPU ADMISSION ==========")
           print("CPU model:",model)
           print("Logical CPUs:",len(flag_sets))
@@ -101,14 +113,18 @@ jobs:
           print("Admin-authorized replacement budget:",remaining)
           if remaining<0 or remaining>10:
               raise SystemExit("Admin-issued AVX-512 retry budget must be between 0 and 10.")
-          if required and "avx512f" not in flags:
+          if missing_avx512 or missing_amx:
+              missing=[]
+              if missing_avx512:missing.append("AVX-512F")
+              if missing_amx:missing.append("Intel AMX (AMX-TILE/INT8/BF16)")
               if remaining==0:
-                  raise SystemExit("AVX-512F is missing and the Admin-authorized replacement budget is exhausted; this runner will not join the UMN tailnet.")
+                  raise SystemExit("Required CPU feature(s) missing: "+", ".join(missing)+"; Admin-authorized replacement budget is exhausted. This runner will not join the UMN tailnet.")
               payload={"ref":"main","inputs":{
                   "request_id":os.environ["REQUEST_ID"],
                   "admin_tailscale_ip":os.environ["ADMIN_IP"],
                   "run_minutes":str(os.environ["RUN_MINUTES"]),
-                  "require_avx512":"true",
+                  "require_avx512":"true" if required else "false",
+                  "require_amx":"true" if require_amx else "false",
                   "avx512_retries_remaining":str(remaining-1)}}
               token=os.environ.get("GITHUB_TOKEN","")
               repo=os.environ.get("GITHUB_REPOSITORY","")
@@ -138,8 +154,10 @@ jobs:
               raise SystemExit("Replacement workflow was accepted but did not become visible within 60 seconds; this incompatible runner will not join the tailnet.")
           if required:
               print("::notice::AVX-512F verified. This runner may proceed to the UMN tailnet.")
-          else:
-              print("::notice::AVX-512 admission was not requested; continuing with the standard compatibility policy.")
+          if require_amx:
+              print("::notice::Intel AMX admission verified. This runner may proceed to the UMN tailnet.")
+          if not required and not require_amx:
+              print("::notice::No AVX-512 or Intel AMX admission requirement was requested.")
           print("=================================================================")
           PY
 
