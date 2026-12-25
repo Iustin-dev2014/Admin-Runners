@@ -148,7 +148,7 @@ jobs:
                       if int(r.get("id") or 0)!=int(os.environ["GITHUB_RUN_ID"])
                       and os.environ["REQUEST_ID"] in str(r.get("display_title") or r.get("name") or "")),None)
                   if replacement:
-                      print("::notice::AVX-512F missing; incompatible runner retired before tailnet enrollment. Replacement workflow #"+str(replacement["id"])+" dispatched; remaining budget "+str(remaining-1)+".")
+                      print("::notice::Required CPU feature(s) missing; incompatible runner retired before tailnet enrollment. Replacement workflow #"+str(replacement["id"])+" dispatched; remaining budget "+str(remaining-1)+".")
                       raise SystemExit(0)
                   time.sleep(2)
               raise SystemExit("Replacement workflow was accepted but did not become visible within 60 seconds; this incompatible runner will not join the tailnet.")
