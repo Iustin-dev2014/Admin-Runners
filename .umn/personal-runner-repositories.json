@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "repositories": {
+    "iustin-dev2014/admin-runners": {
+      "repository": "Iustin-dev2014/Admin-Runners",
+      "name": "Primary Personal Runner",
+      "managed": true
+    },
+    "iustin201414/firts": {
+      "repository": "Iustin201414/Firts",
+      "name": "Firts",
+      "managed": true,
+      "workflow_path": ".github/workflows/umn-personal-runner.yml",
+      "default_branch": "main"
+    }
+  }
+}
