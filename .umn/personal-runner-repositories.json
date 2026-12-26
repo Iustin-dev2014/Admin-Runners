@@ -5,6 +5,13 @@
       "repository": "Iustin-dev2014/Admin-Runners",
       "name": "Primary Personal Runner",
       "managed": true
+    },
+    "iustin201414/admin-runners": {
+      "repository": "Iustin201414/Admin-Runners",
+      "name": "Admin-Runners(01)",
+      "managed": true,
+      "workflow_path": ".github/workflows/umn-personal-runner.yml",
+      "default_branch": "main"
     }
   }
 }
