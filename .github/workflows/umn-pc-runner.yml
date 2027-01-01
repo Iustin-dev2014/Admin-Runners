@@ -107,7 +107,7 @@ jobs:
               break
             } catch { Start-Sleep -Seconds 4 }
           }
-          if (-not $payload -or $payload.request_id -ne $env:REQUEST_ID -or [int]$payload.workflow_run_id -ne [int]$env:GITHUB_RUN_ID) { throw 'No valid run-bound encrypted Tailscale key arrived.' }
+          if (-not $payload -or $payload.request_id -ne $env:REQUEST_ID -or [long]$payload.workflow_run_id -ne [long]$env:GITHUB_RUN_ID) { throw 'No valid run-bound encrypted Tailscale key arrived.' }
           $env:PC_CIPHER_JSON = $payload | ConvertTo-Json -Compress
           @'
           import base64, json, os
@@ -204,7 +204,7 @@ jobs:
           $scriptPath = Join-Path $root 'recover-pc.ps1'
           $python = (Get-Command python -ErrorAction Stop).Source
           $state = @{
-            workflow_run_id = [int]$env:GITHUB_RUN_ID
+            workflow_run_id = [long]$env:GITHUB_RUN_ID
             admin_ip = $env:ADMIN_IP
             tailscale_ip = $env:PC_TAILSCALE_IP
             python = $python
