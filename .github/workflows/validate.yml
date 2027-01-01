@@ -64,4 +64,15 @@ jobs:
           assert "Preload NEXORA image from persistent BuildKit cache" not in workflow
           assert "docker buildx build" not in workflow
           print("Personal Runner AVX-512 admission and zero-build startup contract: PASS")
+
+          pc_workflow = Path(".github/workflows/umn-pc-runner.yml").read_text(encoding="utf-8")
+          assert "[long]$payload.workflow_run_id -ne [long]$env:GITHUB_RUN_ID" in pc_workflow, (
+              "Windows PC encrypted-key binding must compare workflow run IDs as Int64"
+          )
+          assert "workflow_run_id = [long]$env:GITHUB_RUN_ID" in pc_workflow, (
+              "Windows PC recovery state must persist workflow run IDs as Int64"
+          )
+          assert "[int]$payload.workflow_run_id" not in pc_workflow
+          assert "workflow_run_id = [int]$env:GITHUB_RUN_ID" not in pc_workflow
+          print("Windows PC Int64 workflow-run ID contract: PASS")
           PY
