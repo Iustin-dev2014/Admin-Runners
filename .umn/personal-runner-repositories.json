@@ -14,6 +14,7 @@
       "name": "Admin-Runners(01)",
       "managed": true,
       "workflow_path": ".github/workflows/umn-personal-runner.yml",
+      "pc_workflow_path": ".github/workflows/umn-pc-runner.yml",
       "default_branch": "main"
     }
   }
